@@ -13,7 +13,7 @@ import { initTables, solve as twoPhaseSolve } from './twophase.mjs';
 // depend on nothing but the cubes and these constants, so two executions write the same bytes.
 export const MAX_DEPTH1 = 21; // round 1's depth bound, in half-turn metric moves
 export const PROBE1 = 1000; // round 1: probes per cube
-export const PROBE2_TOTAL = 60000; // round 2: probes for the whole set
+export const PROBE2_TOTAL = 50000; // round 2: probes for the whole set
 export const STAGES = [2000, 4000, 8000, 16000]; // round 2's round-robin slices, in probes
 export const STOP_AT = 18; // round 2 leaves a cube alone once it is this short
 export const MAX_MOVES = 22; // a longer answer is replaced by the fallback's
