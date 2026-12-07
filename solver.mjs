@@ -20,7 +20,7 @@ export const MAX_DEPTH1 = 21; // round 1's depth bound, in half-turn metric move
 export const PROBE1 = 2000; // round 1: probes per cube
 export const PROBE2_TOTAL = 110000; // round 2: probes for the whole set
 export const STAGES = [5000]; // round 2's single slice size, in probes; the slices loop until the budget ends
-export const STOP_AT = 16; // round 2 leaves a cube alone once it is this short
+export const STOP_AT = 17; // round 2 leaves a cube alone once it is this short (E4 A/B: 17 beat 16 by +712 mean)
 export const MAX_MOVES = 22; // a longer answer is replaced by the fallback's
 
 const TOKEN = /^[URFDLB][2']?$/;

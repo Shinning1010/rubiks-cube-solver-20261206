@@ -9,7 +9,7 @@ and writes `/output/<id>/solution.txt`, one move string per instance, in the hal
    this repository, which keeps it small.
 2. **Round 1 (every cube).** Each cube gets the same budget: `solution(facelets, 21, 2000, 2000)` - at most 21
    moves, 2000 probes. All ten are answered.
-3. **Round 2 (the long ones).** The cubes still longer than 16 moves, longest first (ties by id), share 110,000
+3. **Round 2 (the long ones).** The cubes still longer than 17 moves, longest first (ties by id), share 110,000
    probes in equal slices of 5000, looping round-robin until the budget is spent, each slice continuing that cube's own search with
    `next(probes, 1, 0)` and keeping a shorter answer only.
 4. **Replay check.** Every answer is replayed on its cube with `cube.mjs` - the kit's checker model, byte for byte -
