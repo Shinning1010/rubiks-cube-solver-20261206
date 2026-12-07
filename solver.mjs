@@ -1,49 +1,43 @@
 // solver.mjs - this entry's own work: the probe-budgeted driver around the min2phase port (min2phase.mjs, MIT,
 // Copyright (c) 2023 Chen Shuang), the replay check every answer has to pass, and the cubejs two-phase fallback
-// (twophase.mjs, MIT, see NOTICE). Everything here is deterministic: the search is cut by counted probes only,
-// never by the clock, and nothing reads the environment, the network or any file but the cube it is given.
+// (twophase.mjs, MIT, see NOTICE).
+//
+// Nothing in here reads the clock, the environment, the network or a random source: the search is cut by counted
+// probes only, so two executions of the same set write the same bytes.
 
 import min2phase from './min2phase.mjs';
 import { Cube, moveName, parseMoves } from './cube.mjs';
 import { initTables, solve as twoPhaseSolve } from './twophase.mjs';
 
-// ---------------------------------------------------------------- the budget (counts, never seconds)
-// Round 1 gives every cube the same probe budget so that all ten are answered; round 2 hands the rest of the
-// set's budget to the cubes that came out longest, longest first, in equal 5000-probe slices that loop round
-// and round until the budget is spent or every cube is exhausted. A slice returns as soon as a shorter answer
-// is found (probeMin = 1), so a cube that cannot improve stops burning its slice; the budget is charged only
-// for the probes a slice really used (search.probe after the call), never for the whole slice. After every
-// round the cubes are re-sorted by their current length, so a cube that just shortened drops behind the cubes
-// still longest. A cube whose search is exhausted (a call that used zero probes) is never scheduled again.
-// Both rounds depend on nothing but the cubes and these constants, so two executions write the same bytes.
+// ---------------------------------------------------------------- the budget (probes, never seconds)
 export const MAX_DEPTH1 = 21; // round 1's depth bound, in half-turn metric moves
-export const PROBE1 = 2000; // round 1: probes per cube
-export const PROBE2_TOTAL = 110000; // round 2: probes for the whole set
-export const STAGES = [5000]; // round 2's single slice size, in probes; the slices loop until the budget ends
-export const STOP_AT = 17; // round 2 leaves a cube alone once it is this short (E4 A/B: 17 beat 16 by +712 mean)
+export const PROBE1 = 2000; // round 1: the same probe budget for every cube of the set
+export const PROBE2_TOTAL = 110000; // round 2: the probes the whole set shares
+export const STAGES = [5000]; // round 2's one slice size, in probes; the slices loop until the budget is gone
+export const STOP_AT = 17; // round 2 leaves a cube alone once its answer is this short or shorter
 export const MAX_MOVES = 22; // a longer answer is replaced by the fallback's
 
 const TOKEN = /^[URFDLB][2']?$/;
 
 /**
- * min2phase's answer (its move2str pads tokens, e.g. "U' L' B  R2 ") as single-space-separated tokens, or null
- * when it is an error ("Error 7", "Error 8", ...) or holds a token that is no move.
+ * min2phase answers with a padded move string ("U' L' B  R2 "); this is the same answer as single-space-separated
+ * tokens, or null when it is an error ("Error 7", "Error 8", ...) or holds a token that is no move.
  */
 export function normalize(raw) {
   if (typeof raw !== 'string') return null;
-  const tokens = raw.trim().split(/\s+/).filter((t) => t.length > 0);
+  const tokens = raw.trim().split(/\s+/).filter((t) => t !== '');
   for (const t of tokens) if (!TOKEN.test(t)) return null;
   return tokens.join(' ');
 }
 
-/** A solution's length in the half-turn metric (U2 counts one). */
+/** A solution's length in the half-turn metric (U2 counts one move, like U and U'). */
 export function moveCount(sol) {
   return sol === '' ? 0 : sol.split(' ').length;
 }
 
 /**
- * Replays the moves on the scrambled cube exactly as the checker does (cube.mjs is the kit's checker model,
- * byte for byte): true only when every token is a move and the cube ends solved.
+ * Replays the moves on the scrambled cube exactly as the checker does (cube.mjs is the kit's checker model, byte for
+ * byte): true only when every token is a move and the cube ends solved.
  */
 export function verify(facelets, sol) {
   if (typeof sol !== 'string') return false;
@@ -55,19 +49,19 @@ export function verify(facelets, sol) {
 }
 
 // ---------------------------------------------------------------- fallback (cubejs two-phase, first solution)
-let tablesReady = false;
+let tablesBuilt = false;
 
 /**
- * The house baseline's own solver: its first solution of at most 22 moves, which the baseline shows every cube of
- * a set has. Only a cube the main solver could not answer within 22 verified moves comes here; its answer is
+ * The house baseline's own solver: its first solution of at most 22 moves, which the baseline shows every cube of a
+ * set has. Only a cube the main solver could not answer within MAX_MOVES verified moves comes here; its answer is
  * replayed too, and a longer bound is tried only if 22 fails.
  */
 export function fallback(facelets) {
   const cube = Cube.fromFacelets(facelets);
   if (cube === null) return null;
-  if (!tablesReady) {
+  if (!tablesBuilt) {
     initTables();
-    tablesReady = true;
+    tablesBuilt = true;
   }
   for (const maxLength of [22, 25, 30]) {
     let moves = null;
@@ -86,8 +80,9 @@ export function fallback(facelets) {
 // ---------------------------------------------------------------- the set
 /**
  * Solves a whole set: inputs is [{id, facelets}] in the order they are answered (i001 ... i010). Returns a Map
- * id -> solution string, every answer replayed before it is kept. `budget` only exists so the fault-injection
- * tests can starve the search on purpose; the graded run never passes it.
+ * id -> solution string; every answer was replayed on its cube before it was kept.
+ *
+ * `budget` exists only so the fault-injection tests can starve the search on purpose; the graded run never passes it.
  */
 export function solveSet(inputs, budget = {}) {
   const maxDepth1 = budget.maxDepth1 ?? MAX_DEPTH1;
@@ -99,7 +94,8 @@ export function solveSet(inputs, budget = {}) {
 
   min2phase.initFull(); // the pruning tables, built by BFS at startup: none ship in this repository
 
-  // Round 1: every cube, same budget, in order. A cube keeps its answer only if it replays.
+  // Round 1: every cube, in order, with the same budget and no early exit (probeMin = probeMax), so each one burns
+  // its whole slice looking for the shortest first answer. A cube keeps that answer only if it replays.
   const best = new Map();
   const searches = new Map();
   for (const { id, facelets } of inputs) {
@@ -114,13 +110,16 @@ export function solveSet(inputs, budget = {}) {
     best.set(id, sol !== null && verify(facelets, sol) ? sol : null);
   }
 
-  // Round 2: the cubes still longer than stopAt, longest first (ties by id), share probe2Total in equal
-  // slices of stages[0] probes, looping round and round until the budget is spent or every cube is done.
-  // Each slice stops as soon as a shorter answer is found (probeMin = 1) and the budget is charged only for
-  // the probes the slice really used (search.probe); a cube whose search is exhausted (zero probes used) is
-  // never scheduled again. The order is rebuilt at the start of every round from the cubes' current lengths.
-  // The loop always ends: each round either spends at least one probe or exhausts a cube (at most once each),
-  // and the calls counter caps the rounds as a pure-count safety net, never by the clock.
+  // Round 2: the cubes still longer than stopAt share probe2Total in slices of stages[0] probes, longest first
+  // (ties by id), looping round after round until the budget is spent or no cube is left to schedule. The order is
+  // rebuilt at the top of every round from the cubes' current lengths, so a cube that just got shorter drops behind
+  // the ones still long. Each slice continues that cube's own search and returns as soon as it finds a shorter
+  // answer (probeMin = 1); the budget is charged for the probes the slice really used (search.probe after the call),
+  // never for the whole slice. A call that used no probe at all means the cube's enumeration is exhausted - calling
+  // next() again would hand back the same answer for free, forever - so that cube is never scheduled again.
+  //
+  // The loop always ends: every call either uses at least one probe (remaining strictly decreases) or exhausts a
+  // cube (which can happen once per cube), and `calls` caps the number of calls as a pure-count safety net. No clock.
   const exhausted = new Set();
   let remaining = probe2Total;
   let calls = 0;
@@ -132,23 +131,18 @@ export function solveSet(inputs, budget = {}) {
     for (const { id, facelets } of order) {
       if (remaining <= 0) break;
       const current = best.get(id);
-      if (current === null || moveCount(current) <= stopAt) continue;
-      const probes = Math.min(stages[0], remaining);
       const search = searches.get(id);
+      const probes = Math.min(stages[0], remaining);
       let raw = null;
-      let threw = false;
       try {
-        raw = search.next(probes, 1, 0); // keep searching the same cube; stop at the first shorter answer
+        raw = search.next(probes, 1, 0); // same cube, same enumeration: stop at the first shorter answer
       } catch {
         raw = null;
-        threw = true;
       }
       calls++;
-      const used = search.probe; // the probes this call really used, never more than the slice
+      const used = search.probe; // what this call really spent, never more than the slice
       remaining -= used;
-      // A call that returns normally having used zero probes means this cube's enumeration is exhausted:
-      // calling next() again would return the same answer for free, forever. Mark it and move on.
-      if (used === 0 && !threw) {
+      if (used === 0) {
         exhausted.add(id);
         continue;
       }
