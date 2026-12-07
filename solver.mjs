@@ -9,13 +9,18 @@ import { initTables, solve as twoPhaseSolve } from './twophase.mjs';
 
 // ---------------------------------------------------------------- the budget (counts, never seconds)
 // Round 1 gives every cube the same probe budget so that all ten are answered; round 2 hands the rest of the
-// set's budget to the cubes that came out longest, in slices, round-robin, so no cube is starved. Both rounds
-// depend on nothing but the cubes and these constants, so two executions write the same bytes.
+// set's budget to the cubes that came out longest, longest first, in equal 5000-probe slices that loop round
+// and round until the budget is spent or every cube is exhausted. A slice returns as soon as a shorter answer
+// is found (probeMin = 1), so a cube that cannot improve stops burning its slice; the budget is charged only
+// for the probes a slice really used (search.probe after the call), never for the whole slice. After every
+// round the cubes are re-sorted by their current length, so a cube that just shortened drops behind the cubes
+// still longest. A cube whose search is exhausted (a call that used zero probes) is never scheduled again.
+// Both rounds depend on nothing but the cubes and these constants, so two executions write the same bytes.
 export const MAX_DEPTH1 = 21; // round 1's depth bound, in half-turn metric moves
-export const PROBE1 = 1000; // round 1: probes per cube
-export const PROBE2_TOTAL = 50000; // round 2: probes for the whole set
-export const STAGES = [2000, 4000, 8000, 16000]; // round 2's round-robin slices, in probes
-export const STOP_AT = 18; // round 2 leaves a cube alone once it is this short
+export const PROBE1 = 2000; // round 1: probes per cube
+export const PROBE2_TOTAL = 110000; // round 2: probes for the whole set
+export const STAGES = [5000]; // round 2's single slice size, in probes; the slices loop until the budget ends
+export const STOP_AT = 16; // round 2 leaves a cube alone once it is this short
 export const MAX_MOVES = 22; // a longer answer is replaced by the fallback's
 
 const TOKEN = /^[URFDLB][2']?$/;
@@ -109,23 +114,43 @@ export function solveSet(inputs, budget = {}) {
     best.set(id, sol !== null && verify(facelets, sol) ? sol : null);
   }
 
-  // Round 2: the cubes still longer than stopAt, longest first (ties by id), share probe2Total in slices.
-  const order = inputs
-    .filter(({ id }) => best.get(id) !== null && moveCount(best.get(id)) > stopAt)
-    .sort((a, b) => moveCount(best.get(b.id)) - moveCount(best.get(a.id)) || (a.id < b.id ? -1 : 1));
+  // Round 2: the cubes still longer than stopAt, longest first (ties by id), share probe2Total in equal
+  // slices of stages[0] probes, looping round and round until the budget is spent or every cube is done.
+  // Each slice stops as soon as a shorter answer is found (probeMin = 1) and the budget is charged only for
+  // the probes the slice really used (search.probe); a cube whose search is exhausted (zero probes used) is
+  // never scheduled again. The order is rebuilt at the start of every round from the cubes' current lengths.
+  // The loop always ends: each round either spends at least one probe or exhausts a cube (at most once each),
+  // and the calls counter caps the rounds as a pure-count safety net, never by the clock.
+  const exhausted = new Set();
   let remaining = probe2Total;
-  for (const slice of stages) {
+  let calls = 0;
+  while (remaining > 0 && calls < 10000) {
+    const order = inputs
+      .filter(({ id }) => best.get(id) !== null && moveCount(best.get(id)) > stopAt && !exhausted.has(id))
+      .sort((a, b) => moveCount(best.get(b.id)) - moveCount(best.get(a.id)) || (a.id < b.id ? -1 : 1));
+    if (order.length === 0) break;
     for (const { id, facelets } of order) {
       if (remaining <= 0) break;
       const current = best.get(id);
       if (current === null || moveCount(current) <= stopAt) continue;
-      const probes = Math.min(slice, remaining);
-      remaining -= probes;
+      const probes = Math.min(stages[0], remaining);
+      const search = searches.get(id);
       let raw = null;
+      let threw = false;
       try {
-        raw = searches.get(id).next(probes, probes, 0); // keep searching the same cube for a shorter solution
+        raw = search.next(probes, 1, 0); // keep searching the same cube; stop at the first shorter answer
       } catch {
         raw = null;
+        threw = true;
+      }
+      calls++;
+      const used = search.probe; // the probes this call really used, never more than the slice
+      remaining -= used;
+      // A call that returns normally having used zero probes means this cube's enumeration is exhausted:
+      // calling next() again would return the same answer for free, forever. Mark it and move on.
+      if (used === 0 && !threw) {
+        exhausted.add(id);
+        continue;
       }
       const sol = normalize(raw);
       if (sol !== null && moveCount(sol) < moveCount(current) && verify(facelets, sol)) best.set(id, sol);
